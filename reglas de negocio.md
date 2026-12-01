@@ -1,42 +1,63 @@
-# Fase 1: Análisis de requerimientos y reglas de negocio
+# Requerimientos y reglas de negocio
 
-## Descripción del contexto
+## Contexto
 
-El proyecto consiste en crear una aplicacion web en donde, en nuestro caso, nos enfocaremos en una clinica privada de odontologia, donde los pacientes como el personal administrativo tendran accesos especificos para varios tipos de tareas, como cancelacion o creacion de citas, registros, o visualizacion de fechas.
+El sistema permite que los pacientes de una clínica odontológica privada soliciten y cancelen citas, y que el personal administrativo consulte la agenda y gestione citas. La aplicación separa las solicitudes web en controladores (`Controller`) y aplica las reglas del dominio en servicios (`Service`).
 
-## Reglas de negocio
+## Perfiles y usuarios
 
-### Usuarios
+- El sistema reconoce dos perfiles: `PACIENTE` y `ADMIN`.
+- Las personas pueden registrarse desde la aplicación únicamente como pacientes. El registro público no permite elegir ni obtener el perfil administrativo.
+- Para registrarse se requiere nombre, correo con formato válido, nombre de usuario y contraseña.
+- El nombre de usuario debe tener al menos tres caracteres, no puede estar vacío y debe ser único sin distinguir mayúsculas de minúsculas.
+- La contraseña debe tener al menos cuatro caracteres y no puede estar vacía.
+- Las contraseñas se almacenan con hash; el sistema nunca las guarda en texto plano.
+- Cada usuario inicia sesión con sus propias credenciales. Un inicio de sesión con datos vacíos o incorrectos se rechaza.
+- Los pacientes pueden consultar y gestionar únicamente sus propias citas.
+- El personal administrativo puede consultar la agenda y crear o cancelar citas para cualquier paciente.
+- Las rutas y operaciones se autorizan según el perfil; no basta con ocultar opciones en la interfaz.
 
-- El sistema debe permitir el registro y el inicio de sesión de usuarios con perfil de paciente o administrador.
-- Cada usuario debe iniciar sesión con sus propias credenciales.
-- Las funciones disponibles deben corresponder al perfil del usuario: los pacientes solicitan y cancelan sus citas; el personal administrativo gestiona las citas y consulta la agenda.
-- Un paciente solo puede solicitar o cancelar sus propias citas.
+## Citas
 
-### Citas
+- Toda cita pertenece a un usuario con perfil de paciente y contiene fecha, hora y estado.
+- Los estados posibles son `ACTIVA` y `CANCELADA`.
+- Solo se puede crear una cita para una fecha y hora futuras.
+- Una cita activa ocupa su horario. No puede haber dos citas activas en la misma fecha y hora.
+- El servicio debe volver a validar la disponibilidad al guardar la cita; no debe confiar únicamente en los horarios que se mostraron previamente al usuario.
+- Un paciente puede cancelar solo sus propias citas activas. El personal administrativo puede cancelar cualquier cita activa.
+- No se permite cancelar una cita inexistente o ya cancelada.
+- La cancelación conserva el registro y cambia su estado a `CANCELADA`; así el horario vuelve a estar disponible y se mantiene el historial del paciente.
+- La agenda administrativa muestra las citas activas. El paciente puede consultar también sus citas canceladas.
 
-- Cada cita debe estar asociada a un paciente y tener una fecha y hora definidas.
-- Una cita solo se puede crear si la fecha es válida y el horario está disponible.
-- No se debe permitir más de una cita para el mismo horario disponible.
-- Un paciente puede cancelar una cita que haya solicitado.
-- El personal administrativo puede gestionar las citas.
-- La cancelación debe actualizar la disponibilidad del horario para que pueda ser utilizado por otra cita.
+## Horarios y disponibilidad
 
-### Agenda
+- Para esta versión, la clínica atiende de lunes a viernes; no ofrece citas durante fines de semana.
+- El horario de atención asumido es de 8:00 a 17:00, con una hora de almuerzo de 12:00 a 13:00.
+- Las citas duran una hora y pueden iniciar a las 8:00, 9:00, 10:00, 11:00, 13:00, 14:00, 15:00 o 16:00.
+- No se ofrecen citas para fechas pasadas ni para horas que ya transcurrieron en el día actual.
+- Los horarios disponibles se calculan para una fecha y excluyen los ocupados por citas activas.
+- Una cita cancelada libera su horario para que otro paciente pueda reservarlo.
+- Si la fecha, la hora o el horario no son válidos o ya no están disponibles al intentar guardar, la operación se rechaza y se informa el motivo.
 
-- El personal administrativo puede consultar las citas en una agenda diaria o semanal.
-- La agenda debe mostrar las citas correspondientes al día o a la semana seleccionada.
-- Cada cita de la agenda debe permitir identificar al paciente, la fecha y la hora.
+## Agenda
 
-### Fechas y disponibilidad
+- Solo el personal administrativo puede consultar la agenda.
+- La agenda ofrece una vista diaria y una vista semanal de lunes a viernes.
+- La consulta incluye las fechas seleccionadas, en forma inclusiva, y presenta las citas activas ordenadas por fecha y hora.
+- Cada cita de la agenda identifica al paciente, la fecha y la hora.
 
-- El sistema debe validar que la fecha y la hora ingresadas sean válidas antes de guardar una cita.
-- No se debe crear una cita en un horario que ya esté ocupado o no disponible, de lo contrario, se informara al usuario y no registrar la cita.
-- La disponibilidad debe actualizarse cuando se crea o cancela una cita.
+## Responsabilidades de las capas
 
-## Supuestos adicionales
+- Los controladores reciben las solicitudes, validan los datos de entrada del formulario, llaman al servicio correspondiente y convierten el resultado en una vista o mensaje para el usuario.
+- Los servicios aplican y vuelven a comprobar las reglas del dominio, incluso si los datos no provienen de la interfaz web.
+- Los controladores no deben implementar reglas de disponibilidad, autorización de cancelación o asignación de perfiles.
+- Los errores esperados de negocio se comunican con mensajes comprensibles; no se registra una operación que incumple una regla.
 
-- La clínica define los días y horarios en que se pueden solicitar citas; solo esos horarios se consideran disponibles.
-- Para esta versión, cada horario disponible admite una sola cita.
-- Una cita se considera cancelada cuando el paciente o el personal administrativo realiza la cancelación en el sistema.
-- El sistema conserva la información necesaria de las citas para que el personal pueda gestionarlas y consultarlas en la agenda.
+## Supuestos y alcance de esta versión
+
+- Los días y horarios indicados son supuestos iniciales de la clínica y están definidos en el servicio; pueden cambiar si el negocio establece otro horario.
+- Cada horario admite una sola cita activa.
+- No se especifica una regla de unicidad para el correo electrónico.
+- Los usuarios y las citas se almacenan en MySQL mediante repositorios Spring Data JPA. Al crear un volumen nuevo, MySQL ejecuta el script `docker/mysql/init/01-schema.sql` para crear el esquema.
+- La base de datos refuerza la regla de que solo puede existir una cita activa por fecha y hora, incluso ante solicitudes simultáneas.
+- Las pruebas automatizadas usan H2 aislado y no alteran los datos de MySQL.

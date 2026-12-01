@@ -1,57 +1,78 @@
 package teccr.clinica.service;
 
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import teccr.clinica.data.Usuario;
+import teccr.clinica.repository.UsuarioRepository;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicLong;
 
-/**
- * SERVICIO TEMPORAL EN MEMORIA.
- * Sirve para que las vistas funcionen sin base de datos. La firma de los métodos es el
- * "contrato" con la capa de reglas de negocio / persistencia: se puede reemplazar su
- * implementación por repositorios de Spring Data sin tocar controladores ni vistas.
- */
 @Service
 public class UsuarioService {
 
-    private final List<Usuario> usuarios = new ArrayList<>();
-    private final AtomicLong secuencia = new AtomicLong(1);
+    private final UsuarioRepository usuarioRepository;
+    private final PasswordEncoder passwordEncoder;
 
-    public UsuarioService() {
-        // Datos de ejemplo
-        registrar("admin", "admin123", "Recepción Clínica", "admin@clinica.com", Usuario.Tipo.ADMIN);
-        registrar("paciente1", "1234", "Ana Rojas", "ana@correo.com", Usuario.Tipo.PACIENTE);
-        registrar("paciente2", "1234", "Luis Mora", "luis@correo.com", Usuario.Tipo.PACIENTE);
+    public UsuarioService(UsuarioRepository usuarioRepository, PasswordEncoder passwordEncoder) {
+        this.usuarioRepository = usuarioRepository;
+        this.passwordEncoder = passwordEncoder;
     }
 
+    @Transactional(readOnly = true)
     public Optional<Usuario> autenticar(String username, String password) {
-        if (username == null || password == null) {
+        if (username == null || username.isBlank() || password == null || password.isBlank()) {
             return Optional.empty();
         }
-        return usuarios.stream()
-                .filter(u -> u.getUsername().equalsIgnoreCase(username.trim())
-                        && u.getPassword().equals(password))
-                .findFirst();
+        return usuarioRepository.findByUsernameIgnoreCase(username.trim())
+                .filter(usuario -> passwordEncoder.matches(password, usuario.getPassword()));
     }
 
+    @Transactional(readOnly = true)
     public boolean existeUsername(String username) {
-        return usuarios.stream().anyMatch(u -> u.getUsername().equalsIgnoreCase(username.trim()));
+        return username != null && usuarioRepository.existsByUsernameIgnoreCase(username.trim());
     }
 
+    @Transactional
     public Usuario registrar(String username, String password, String nombre, String email, Usuario.Tipo tipo) {
-        Usuario u = new Usuario(secuencia.getAndIncrement(), username.trim(), password, nombre.trim(), email.trim(), tipo);
-        usuarios.add(u);
-        return u;
+        if (username == null || username.isBlank() || username.trim().length() < 3) {
+            throw new IllegalArgumentException("El usuario debe tener al menos 3 caracteres.");
+        }
+        if (password == null || password.isBlank() || password.length() < 4) {
+            throw new IllegalArgumentException("La contraseña debe tener al menos 4 caracteres.");
+        }
+        if (nombre == null || nombre.isBlank()) {
+            throw new IllegalArgumentException("El nombre es obligatorio.");
+        }
+        if (email == null || email.isBlank()) {
+            throw new IllegalArgumentException("El correo es obligatorio.");
+        }
+        if (tipo == null) {
+            throw new IllegalArgumentException("Debe indicar el perfil del usuario.");
+        }
+        if (existeUsername(username)) {
+            throw new IllegalArgumentException("Ese nombre de usuario ya está en uso.");
+        }
+
+        Usuario usuario = new Usuario(null, username.trim(), passwordEncoder.encode(password),
+                nombre.trim(), email.trim(), tipo);
+        try {
+            return usuarioRepository.saveAndFlush(usuario);
+        } catch (DataIntegrityViolationException e) {
+            throw new IllegalArgumentException("Ese nombre de usuario ya está en uso.", e);
+        }
     }
 
+    @Transactional(readOnly = true)
     public List<Usuario> listarPacientes() {
-        return usuarios.stream().filter(u -> u.getTipo() == Usuario.Tipo.PACIENTE).toList();
+        return usuarioRepository.findAllByTipoOrderByNombreAsc(Usuario.Tipo.PACIENTE);
     }
 
+    @Transactional(readOnly = true)
     public Optional<Usuario> buscarPorId(Long id) {
-        return usuarios.stream().filter(u -> u.getId().equals(id)).findFirst();
+        return usuarioRepository.findById(id);
     }
+
 }

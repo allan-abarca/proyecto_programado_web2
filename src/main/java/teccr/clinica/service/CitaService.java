@@ -1,23 +1,20 @@
 package teccr.clinica.service;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import teccr.clinica.data.Cita;
 import teccr.clinica.data.Usuario;
+import teccr.clinica.repository.CitaRepository;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalTime;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.Optional;
 
 /**
- * SERVICIO TEMPORAL EN MEMORIA con las reglas de negocio básicas de citas.
- * Se reemplaza por la implementación real (con repositorios) manteniendo estas firmas.
- *
- * Supuestos (ver reglas de negocio): la clínica atiende de lunes a viernes,
- * de 8:00 a 16:00, un horario por hora y una sola cita por horario.
+ * Reglas de negocio de citas y disponibilidad de la clínica.
  */
 @Service
 public class CitaService {
@@ -26,60 +23,66 @@ public class CitaService {
             LocalTime.of(8, 0), LocalTime.of(9, 0), LocalTime.of(10, 0), LocalTime.of(11, 0),
             LocalTime.of(13, 0), LocalTime.of(14, 0), LocalTime.of(15, 0), LocalTime.of(16, 0));
 
-    private final List<Cita> citas = new ArrayList<>();
-    private final AtomicLong secuencia = new AtomicLong(1);
+    private final CitaRepository citaRepository;
+    private final UsuarioService usuarioService;
 
-    public CitaService(UsuarioService usuarioService) {
-        // Datos de ejemplo para ver la agenda con contenido
-        List<Usuario> pacientes = usuarioService.listarPacientes();
-        // Se siembra desde mañana para que las citas de ejemplo siempre sean futuras y válidas
-        LocalDate dia = proximoDiaHabil(LocalDate.now().plusDays(1));
-        crear(pacientes.get(0), dia, LocalTime.of(9, 0));
-        crear(pacientes.get(1), dia, LocalTime.of(10, 0));
-        crear(pacientes.get(0), proximoDiaHabil(dia.plusDays(1)), LocalTime.of(14, 0));
+    public CitaService(CitaRepository citaRepository, UsuarioService usuarioService) {
+        this.citaRepository = citaRepository;
+        this.usuarioService = usuarioService;
     }
 
-    /** Horarios que la clínica ofrece en un día hábil. */
     public List<LocalTime> horariosDelDia() {
         return HORARIOS;
     }
 
     public boolean esDiaHabil(LocalDate fecha) {
-        DayOfWeek d = fecha.getDayOfWeek();
-        return d != DayOfWeek.SATURDAY && d != DayOfWeek.SUNDAY;
+        if (fecha == null) {
+            return false;
+        }
+        DayOfWeek dia = fecha.getDayOfWeek();
+        return dia != DayOfWeek.SATURDAY && dia != DayOfWeek.SUNDAY;
     }
 
     public LocalDate proximoDiaHabil(LocalDate desde) {
-        LocalDate f = desde;
-        while (!esDiaHabil(f)) {
-            f = f.plusDays(1);
+        LocalDate fecha = desde;
+        while (!esDiaHabil(fecha)) {
+            fecha = fecha.plusDays(1);
         }
-        return f;
+        return fecha;
     }
 
+    @Transactional(readOnly = true)
     public boolean estaDisponible(LocalDate fecha, LocalTime hora) {
         return esDiaHabil(fecha)
                 && HORARIOS.contains(hora)
-                && citas.stream().noneMatch(c -> c.getEstado() == Cita.Estado.ACTIVA
-                        && c.getFecha().equals(fecha) && c.getHora().equals(hora));
+                && !citaRepository.existsByFechaAndHoraAndEstado(fecha, hora, Cita.Estado.ACTIVA);
     }
 
-    /** Horarios libres de una fecha (vacío si la fecha no es válida). */
+    @Transactional(readOnly = true)
     public List<LocalTime> horariosDisponibles(LocalDate fecha) {
         if (fecha == null || fecha.isBefore(LocalDate.now()) || !esDiaHabil(fecha)) {
             return List.of();
         }
         return HORARIOS.stream()
-                .filter(h -> estaDisponible(fecha, h))
-                .filter(h -> !fecha.equals(LocalDate.now()) || h.isAfter(LocalTime.now()))
+                .filter(hora -> estaDisponible(fecha, hora))
+                .filter(hora -> !fecha.equals(LocalDate.now()) || hora.isAfter(LocalTime.now()))
                 .toList();
     }
 
     /**
-     * Crea una cita validando fecha y disponibilidad.
+     * Crea una cita validando el paciente, la fecha y la disponibilidad.
      * @throws IllegalArgumentException con un mensaje apto para mostrar al usuario
      */
+    @Transactional
     public Cita crear(Usuario paciente, LocalDate fecha, LocalTime hora) {
+        Usuario pacienteValido = paciente == null || paciente.getId() == null
+                ? null
+                : usuarioService.buscarPorId(paciente.getId())
+                        .filter(usuario -> usuario.getTipo() == Usuario.Tipo.PACIENTE)
+                        .orElse(null);
+        if (pacienteValido == null || paciente.getTipo() != Usuario.Tipo.PACIENTE) {
+            throw new IllegalArgumentException("La cita debe estar asociada a un paciente válido.");
+        }
         if (fecha == null || hora == null) {
             throw new IllegalArgumentException("Debe indicar la fecha y la hora de la cita.");
         }
@@ -92,40 +95,54 @@ public class CitaService {
         if (!estaDisponible(fecha, hora)) {
             throw new IllegalArgumentException("Ese horario ya está ocupado. Elija otro horario.");
         }
-        Cita cita = new Cita(secuencia.getAndIncrement(), paciente, fecha, hora, Cita.Estado.ACTIVA);
-        citas.add(cita);
-        return cita;
+
+        Cita cita = new Cita(null, pacienteValido, fecha, hora, Cita.Estado.ACTIVA);
+        try {
+            return citaRepository.saveAndFlush(cita);
+        } catch (DataIntegrityViolationException e) {
+            throw new IllegalArgumentException("Ese horario ya está ocupado. Elija otro horario.", e);
+        }
     }
 
     /**
      * Cancela una cita. Un paciente solo puede cancelar las suyas; el administrador cualquiera.
-     * Al cancelarla, el horario queda libre de nuevo.
      */
+    @Transactional
     public void cancelar(Long citaId, Usuario solicitante) {
-        Cita cita = citas.stream().filter(c -> c.getId().equals(citaId)).findFirst()
+        Cita cita = Optional.ofNullable(citaId)
+                .flatMap(citaRepository::findById)
                 .orElseThrow(() -> new IllegalArgumentException("La cita no existe."));
+        if (solicitante == null) {
+            throw new IllegalArgumentException("Debe iniciar sesión para cancelar una cita.");
+        }
         boolean esAdmin = solicitante.getTipo() == Usuario.Tipo.ADMIN;
+        if (!esAdmin && solicitante.getTipo() != Usuario.Tipo.PACIENTE) {
+            throw new IllegalArgumentException("El perfil no tiene permiso para cancelar citas.");
+        }
         if (!esAdmin && !cita.getPaciente().getId().equals(solicitante.getId())) {
             throw new IllegalArgumentException("Solo puede cancelar sus propias citas.");
         }
+        if (cita.getEstado() == Cita.Estado.CANCELADA) {
+            throw new IllegalArgumentException("La cita ya está cancelada.");
+        }
         cita.setEstado(Cita.Estado.CANCELADA);
+        citaRepository.save(cita);
     }
 
+    @Transactional(readOnly = true)
     public List<Cita> citasDePaciente(Usuario paciente) {
-        return ordenadas(citas.stream().filter(c -> c.getPaciente().getId().equals(paciente.getId())).toList());
+        if (paciente == null || paciente.getId() == null) {
+            return List.of();
+        }
+        return citaRepository.findAllByPacienteIdOrderByFechaAscHoraAsc(paciente.getId());
     }
 
-    /** Citas activas entre dos fechas (inclusive), para la agenda diaria o semanal. */
+    @Transactional(readOnly = true)
     public List<Cita> agenda(LocalDate desde, LocalDate hasta) {
-        return ordenadas(citas.stream()
-                .filter(c -> c.getEstado() == Cita.Estado.ACTIVA)
-                .filter(c -> !c.getFecha().isBefore(desde) && !c.getFecha().isAfter(hasta))
-                .toList());
-    }
-
-    private List<Cita> ordenadas(List<Cita> lista) {
-        return lista.stream()
-                .sorted(Comparator.comparing(Cita::getFecha).thenComparing(Cita::getHora))
-                .toList();
+        if (desde == null || hasta == null || hasta.isBefore(desde)) {
+            return List.of();
+        }
+        return citaRepository.findAllByEstadoAndFechaBetweenOrderByFechaAscHoraAsc(
+                Cita.Estado.ACTIVA, desde, hasta);
     }
 }

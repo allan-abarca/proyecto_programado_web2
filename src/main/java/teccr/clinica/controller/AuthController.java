@@ -59,15 +59,17 @@ public class AuthController {
     public String registrar(@Valid @ModelAttribute("registroForm") RegistroForm form,
                             Errors errors,
                             RedirectAttributes redirect) {
-        if (form.getUsername() != null && usuarioService.existeUsername(form.getUsername())) {
-            errors.rejectValue("username", "duplicado", "Ese nombre de usuario ya está en uso");
-        }
         if (errors.hasErrors()) {
             return "registro";
         }
         // Todo registro público crea un PACIENTE; los administradores no se autoregistran.
-        usuarioService.registrar(form.getUsername(), form.getPassword(), form.getNombre(),
-                form.getEmail(), Usuario.Tipo.PACIENTE);
+        try {
+            usuarioService.registrar(form.getUsername(), form.getPassword(), form.getNombre(),
+                    form.getEmail(), Usuario.Tipo.PACIENTE);
+        } catch (IllegalArgumentException e) {
+            errors.rejectValue("username", "registroInvalido", e.getMessage());
+            return "registro";
+        }
         redirect.addFlashAttribute("exito", "Registro exitoso. Ya puede iniciar sesión.");
         return "redirect:/login";
     }
