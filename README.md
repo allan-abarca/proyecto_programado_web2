@@ -1,6 +1,6 @@
 # Clínica Dental - Sistema de gestión de citas
 
-Spring Boot 4.0.2 · Java 21 · Thymeleaf · Maven
+Spring Boot 4.0.10 · Java 21 · Thymeleaf · Maven
 
 ## Ejecutar la aplicación con Docker y MySQL
 
