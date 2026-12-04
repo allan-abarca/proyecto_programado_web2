@@ -10,6 +10,7 @@ import teccr.clinica.data.Usuario;
 
 /**
  * Protege las rutas según el perfil:
+ *  - API REST: los endpoints validan el usuario indicado en la ruta
  *  - rutas públicas: inicio, login, registro y recursos estáticos
  *  - /paciente/** solo para PACIENTE
  *  - /admin/** solo para ADMIN
@@ -21,6 +22,10 @@ public class AuthenticationInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         String path = request.getRequestURI();
+
+        if (path.equals("/api") || path.startsWith("/api/")) {
+            return true;
+        }
 
         if (esPublica(path)) {
             return true;

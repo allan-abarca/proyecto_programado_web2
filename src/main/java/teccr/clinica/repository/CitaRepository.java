@@ -10,6 +10,11 @@ import java.util.List;
 public interface CitaRepository extends JpaRepository<Cita, Long> {
     boolean existsByFechaAndHoraAndEstado(LocalDate fecha, LocalTime hora, Cita.Estado estado);
 
+    boolean existsByFechaAndHoraAndEstadoAndIdNot(
+            LocalDate fecha, LocalTime hora, Cita.Estado estado, Long id);
+
+    List<Cita> findAllByOrderByFechaAscHoraAsc();
+
     List<Cita> findAllByPacienteIdOrderByFechaAscHoraAsc(Long pacienteId);
 
     List<Cita> findAllByEstadoAndFechaBetweenOrderByFechaAscHoraAsc(
