@@ -26,7 +26,14 @@ public class AuthController {
     }
 
     @GetMapping("/login")
-    public String mostrarLogin() {
+    public String mostrarLogin(HttpSession session) {
+        Usuario usuario = (Usuario) session.getAttribute("usuario");
+        if (usuario != null) {
+            //si ya tiene sesión, se envía a inicio según su perfil
+            return usuario.getTipo() == Usuario.Tipo.ADMIN
+                    ? "redirect:/admin/inicio"
+                    : "redirect:/paciente/inicio";
+        }
         return "login";
     }
 
